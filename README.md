@@ -26,6 +26,13 @@ pnpm --filter @uf/web dev       # web app on http://localhost:3000
 pnpm --filter @uf/mobile start  # Expo dev server; open in Expo Go
 ```
 
+## Secrets
+
+This repo is public. API keys and database URLs come from environment
+variables only: copy `.env.example` to `.env.local` and fill it in. `.env*`
+files are git-ignored, and keys are only ever read on the server, never in the
+web or mobile bundles.
+
 ## How scoring works
 
 Each sport's starters produce raw fantasy points from that sport's scoring
