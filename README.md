@@ -34,15 +34,18 @@ made-up players and stats.
 
 ## What works today
 
-Basketball (NBA) is the first live sport. A league can sign up, create and
-join with an invite link, run a live snake draft (auto-picks when the clock
-runs out; the commissioner can pick for absent teams), set daily lineups
-(locked at the day's first tip-off), add and drop free agents, and play weekly
-head-to-head matchups scored from real box scores. Stats refresh daily via
-Vercel Cron and on demand.
+NBA, NHL and WNBA are live. The commissioner picks which sports a league
+plays and can change them until the first draft starts. Each sport has its own
+live snake draft (auto-picks when the clock runs out; the commissioner can
+pick for absent teams). Managers set daily lineups per sport (locked at that
+sport's first game of the day), add and drop free agents, and trade players
+across sports with other teams. Weekly head-to-head scores combine sports by
+z-score, so each sport counts equally, and a sport sits out weeks it has no
+games (WNBA in winter). Stats refresh daily via Vercel Cron and on demand.
 
-Not yet: other sports, waivers (free agents are first come, first served),
-playoffs, trades, and the mobile app (still the demo screen).
+Not yet: NFL and MLB, waivers (free agents are first come, first served),
+playoffs, the two-halves split, trade vetoes, and the mobile app (still the
+demo screen).
 
 To deploy, see [docs/deploy.md](docs/deploy.md).
 

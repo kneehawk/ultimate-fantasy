@@ -1,11 +1,14 @@
 import type { ReactNode } from 'react';
 import { Tabs } from '@/components/Tabs';
 import { memberLeague } from '@/lib/league';
+import { pendingTradeCount } from '@uf/server';
+import { getDb } from '@/lib/db';
 
 export default async function LeagueLayout({ children, params }: { children: ReactNode; params: Promise<{ id: string }> }) {
   const { id } = await params;
   const { league, myTeam, sports, seasonStarted } = await memberLeague(id, `/leagues/${id}`);
   const base = `/leagues/${id}`;
+  const pending = seasonStarted ? await pendingTradeCount(await getDb(), myTeam.id) : 0;
   const items = [
     { href: base, label: 'League' },
     { href: `${base}/draft`, label: 'Drafts' },
@@ -13,6 +16,7 @@ export default async function LeagueLayout({ children, params }: { children: Rea
       ? [
           { href: `${base}/matchup`, label: 'Matchup' },
           { href: `${base}/team/${myTeam.id}`, label: 'My team' },
+          { href: `${base}/trades`, label: pending ? `Trades (${pending})` : 'Trades' },
         ]
       : []),
     { href: `${base}/players`, label: 'Players' },

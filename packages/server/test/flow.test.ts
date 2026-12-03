@@ -4,7 +4,7 @@ import { openDb, matchups, type Db } from '@uf/db';
 import { FixtureProvider } from '@uf/stats';
 import {
   addDropPlayer, createLeague, createSession, currentRoster, draftState, joinLeague, leagueTable, lineupLock, loadLeague,
-  makePick, rankPlayers, rankingSince, runSync, runSyncAll, setLeagueSports, setLineup, signIn, signUp, startDraft, userForSession, weekFor, weekScores,
+  makePick, proposeTrade, acceptTrade, rejectTrade, tradesFor, dropPlayer, rankPlayers, rankingSince, runSync, runSyncAll, setLeagueSports, setLineup, signIn, signUp, startDraft, userForSession, weekFor, weekScores,
   type SessionUser,
 } from '../src/index';
 
@@ -199,5 +199,29 @@ describe('multi-sport league', () => {
     expect(a! + b!).toBeCloseTo(200, 5);
     expect(Math.abs(a! - 100)).toBeCloseTo(15, 5);
     for (const t of view.teams) expect(r.sportTotals[t.id]!.NHL).toBeGreaterThan(0);
+
+    // Cross-sport trade: Alice's NHL player for Bob's WNBA player.
+    const bobTeam = view.teams.find((t) => t.ownerId === bob.id)!;
+    const aliceNhl = (await currentRoster(db, view.myTeam.id, 'NHL'))[0]!;
+    const bobWnba = (await currentRoster(db, bobTeam.id, 'WNBA'))[0]!;
+    await expect(proposeTrade(db, alice, { leagueId: league.id, toTeamId: bobTeam.id, give: [bobWnba.playerId], get: [] })).rejects.toThrow();
+    const offer = await proposeTrade(db, alice, { leagueId: league.id, toTeamId: bobTeam.id, give: [aliceNhl.playerId], get: [bobWnba.playerId], message: 'Hockey for hoops?' });
+    const competing = await proposeTrade(db, alice, { leagueId: league.id, toTeamId: bobTeam.id, give: [aliceNhl.playerId], get: [(await currentRoster(db, bobTeam.id, 'NHL'))[0]!.playerId] });
+    await expect(acceptTrade(db, alice, offer.id, later)).rejects.toThrow(/Only the team receiving/);
+    // Both rosters are full, so each side has to make room first.
+    await expect(acceptTrade(db, bob, offer.id, later)).rejects.toThrow(/other team would have 11 WNBA players/);
+    await dropPlayer(db, alice, view.myTeam.id, (await currentRoster(db, view.myTeam.id, 'WNBA')).at(-1)!.playerId, later);
+    await expect(acceptTrade(db, bob, offer.id, later)).rejects.toThrow(/You would have 17 NHL players/);
+    await dropPlayer(db, bob, bobTeam.id, (await currentRoster(db, bobTeam.id, 'NHL')).at(-1)!.playerId, later);
+    expect((await acceptTrade(db, bob, offer.id, later)).moved).toBe(2);
+    const aliceNow = await currentRoster(db, view.myTeam.id);
+    expect(aliceNow.find((p) => p.playerId === bobWnba.playerId)?.slot).toBe('BN');
+    expect(aliceNow.some((p) => p.playerId === aliceNhl.playerId)).toBe(false);
+    const history = await tradesFor(db, bob, league.id);
+    expect(history.find((t) => t.id === offer.id)!.status).toBe('accepted');
+    expect(history.find((t) => t.id === competing.id)!.status).toBe('canceled');
+    await expect(rejectTrade(db, bob, competing.id, later)).rejects.toThrow(/already canceled/);
+    const third = await proposeTrade(db, bob, { leagueId: league.id, toTeamId: view.myTeam.id, give: [aliceNhl.playerId], get: [bobWnba.playerId] });
+    expect(await rejectTrade(db, alice, third.id, later)).toBe('declined');
   }, 60_000);
 });

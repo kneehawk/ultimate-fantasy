@@ -6,3 +6,4 @@ export * from './rosters';
 export * from './draft';
 export * from './scoring';
 export * from './sync';
+export * from './trades';

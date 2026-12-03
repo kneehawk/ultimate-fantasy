@@ -156,3 +156,29 @@ export const weeklyScores = pgTable('weekly_scores', {
   sportTotals: jsonb('sport_totals').$type<Partial<Record<Sport, number>>>().notNull(),
   score: numeric('score', { precision: 8, scale: 2 }).notNull(),
 }, (t) => [primaryKey({ columns: [t.leagueId, t.teamId, t.week] })]);
+
+export const tradeStatusEnum = pgEnum('trade_status', ['proposed', 'accepted', 'declined', 'canceled']);
+
+/**
+ * A trade offer between two teams in one league. Players can come from any
+ * sport, so an NBA player can be traded for NHL players.
+ */
+export const trades = pgTable('trades', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  leagueId: uuid('league_id').notNull().references(() => leagues.id),
+  proposerTeamId: uuid('proposer_team_id').notNull().references(() => teams.id),
+  receiverTeamId: uuid('receiver_team_id').notNull().references(() => teams.id),
+  status: tradeStatusEnum('status').notNull().default('proposed'),
+  message: text('message'),
+  /** Why a trade was canceled automatically, e.g. a player in it changed teams. */
+  note: text('note'),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  respondedAt: timestamp('responded_at', { withTimezone: true }),
+}, (t) => [index('trades_league').on(t.leagueId)]);
+
+export const tradeItems = pgTable('trade_items', {
+  tradeId: uuid('trade_id').notNull().references(() => trades.id, { onDelete: 'cascade' }),
+  playerId: uuid('player_id').notNull().references(() => players.id),
+  /** The team giving the player up. */
+  fromTeamId: uuid('from_team_id').notNull().references(() => teams.id),
+}, (t) => [primaryKey({ columns: [t.tradeId, t.playerId] })]);

@@ -2,6 +2,7 @@
 import { revalidatePath } from 'next/cache';
 import { redirect } from 'next/navigation';
 import {
+  acceptTrade, proposeTrade, rejectTrade,
   addDropPlayer, createLeague, dropPlayer, joinLeague, loadLeague, makePick, runSyncAll, setLeagueSports, setLineup, signIn,
   signUp, startDraft, UserError,
 } from '@uf/server';
@@ -162,4 +163,42 @@ export async function syncNowAction(_: FormState, f: FormData): Promise<FormStat
   });
   revalidatePath(`/leagues/${leagueId}`, 'layout');
   return res;
+}
+
+export async function proposeTradeAction(_: FormState, f: FormData): Promise<FormState> {
+  const user = await requireUser();
+  const leagueId = str(f, 'leagueId');
+  const res = await attempt(async () => {
+    await proposeTrade(await getDb(), user, {
+      leagueId,
+      toTeamId: str(f, 'toTeamId'),
+      give: f.getAll('give').map(String),
+      get: f.getAll('get').map(String),
+      message: str(f, 'message'),
+    });
+    return { ok: 'Offer sent. They’ll see it on their Trades tab.' };
+  });
+  revalidatePath(`/leagues/${leagueId}`, 'layout');
+  return res;
+}
+
+export async function respondTradeAction(_: FormState, f: FormData): Promise<FormState> {
+  const user = await requireUser();
+  const leagueId = str(f, 'leagueId');
+  const tradeId = str(f, 'tradeId');
+  let done = '';
+  const res = await attempt(async () => {
+    const db = await getDb();
+    if (str(f, 'decision') === 'accept') {
+      const r = await acceptTrade(db, user, tradeId);
+      if (r.canceled) return { error: r.canceled };
+      done = 'accepted';
+      return;
+    }
+    done = await rejectTrade(db, user, tradeId);
+  });
+  revalidatePath(`/leagues/${leagueId}`, 'layout');
+  if (res?.error) return res;
+  // The offer's card disappears, so confirm on the page instead of in the form.
+  redirect(`/leagues/${leagueId}/trades?done=${done}`);
 }
