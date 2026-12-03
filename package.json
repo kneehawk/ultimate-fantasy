@@ -6,7 +6,8 @@
     "build": "turbo run build",
     "dev": "turbo run dev",
     "test": "turbo run test",
-    "typecheck": "turbo run typecheck"
+    "typecheck": "turbo run typecheck",
+    "sync": "pnpm --filter @uf/server sync"
   },
   "devDependencies": {
     "turbo": "^2.11.13",
