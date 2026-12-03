@@ -9,10 +9,8 @@ interface Player {
   avgPoints: number; gamesPlayed: number; injuryStatus: string | null;
 }
 
-const POSITIONS = ['All', 'G', 'F', 'C'];
-
-export function DraftRoom({ initial, players, teams, myTeamId, isCommissioner }: {
-  initial: DraftState; players: Player[]; teams: { id: string; name: string }[]; myTeamId: string; isCommissioner: boolean;
+export function DraftRoom({ initial, players, teams, myTeamId, isCommissioner, positions }: {
+  initial: DraftState; players: Player[]; positions: string[]; teams: { id: string; name: string }[]; myTeamId: string; isCommissioner: boolean;
 }) {
   const router = useRouter();
   const [state, setState] = useState(initial);
@@ -93,7 +91,7 @@ export function DraftRoom({ initial, players, teams, myTeamId, isCommissioner }:
           {!myTurn && isCommissioner && <div className="muted small">As commissioner you can pick for them.</div>}
         </div>
       ) : (
-        <div className="card"><strong>The draft is complete.</strong> <span className="muted">Lineups are set automatically; adjust them under My team.</span></div>
+        <div className="card"><strong>The draft is complete.</strong> <span className="muted">Lineups were set automatically; adjust them under My team.</span></div>
       )}
       {message?.error && <p className="error" role="alert">{message.error}</p>}
 
@@ -103,7 +101,7 @@ export function DraftRoom({ initial, players, teams, myTeamId, isCommissioner }:
             <div className="row" style={{ marginBottom: 8 }}>
               <input placeholder="Search players or team (e.g. BOS)" value={query} onChange={(e) => setQuery(e.target.value)} style={{ flex: 1 }} aria-label="Search players" />
               <select value={position} onChange={(e) => setPosition(e.target.value)} aria-label="Position">
-                {POSITIONS.map((p) => <option key={p}>{p}</option>)}
+                {positions.map((p) => <option key={p}>{p}</option>)}
               </select>
             </div>
             <div className="scroll table-wrap">

@@ -1,5 +1,12 @@
-export const SPORTS = ['NFL', 'NHL', 'NBA', 'MLB'] as const;
+export const SPORTS = ['NFL', 'NHL', 'NBA', 'MLB', 'WNBA'] as const;
 export type Sport = (typeof SPORTS)[number];
+
+/** Sports a league can include today: the ones with a working stats feed. */
+export const LIVE_SPORTS: Sport[] = ['NBA', 'NHL', 'WNBA'];
+
+export const SPORT_NAMES: Record<Sport, string> = {
+  NFL: 'NFL football', NHL: 'NHL hockey', NBA: 'NBA basketball', MLB: 'MLB baseball', WNBA: 'WNBA basketball',
+};
 
 /** Starting slots by position code, e.g. { QB: 1, RB: 2, FLEX: 1 }. */
 export type SlotCounts = Record<string, number>;

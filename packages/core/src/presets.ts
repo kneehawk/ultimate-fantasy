@@ -17,7 +17,7 @@ export const DEFAULT_SPORTS: Record<Sport, SportSettings> = {
     enabled: true,
     weight: 1,
     lineupLock: 'daily',
-    roster: { starters: { C: 2, W: 4, D: 4, G: 2 }, bench: 3, injured: 1 },
+    roster: { starters: { C: 2, W: 4, D: 4, G: 2 }, bench: 4, injured: 1 },
     scoring: {
       goals: 3, assists: 2, shotsOnGoal: 0.4, blocks: 0.5, plusMinus: 0.5,
       goalieWins: 4, saves: 0.2, goalsAgainst: -1, shutouts: 3,
@@ -27,7 +27,17 @@ export const DEFAULT_SPORTS: Record<Sport, SportSettings> = {
     enabled: true,
     weight: 1,
     lineupLock: 'daily',
-    roster: { starters: { PG: 1, SG: 1, SF: 1, PF: 1, C: 1, G: 1, F: 1, UTIL: 2 }, bench: 3, injured: 1 },
+    // Stats feeds only list NBA players as G, F or C, so slots use those.
+    roster: { starters: { G: 2, F: 2, C: 1, UTIL: 3 }, bench: 5, injured: 1 },
+    scoring: {
+      points: 1, rebounds: 1.2, assists: 1.5, steals: 3, blocks: 3, turnovers: -1, threes: 0.5,
+    },
+  },
+  WNBA: {
+    enabled: false,
+    weight: 1,
+    lineupLock: 'daily',
+    roster: { starters: { G: 2, F: 2, C: 1, UTIL: 2 }, bench: 3, injured: 1 },
     scoring: {
       points: 1, rebounds: 1.2, assists: 1.5, steals: 3, blocks: 3, turnovers: -1, threes: 0.5,
     },
@@ -66,35 +76,36 @@ export function standardLeague(name: string, year: number, teamCount = 10): Leag
 }
 
 /**
- * A one-sport league that starts scoring on `startDate` and runs to that
- * sport's last regular-season day. Used while the app supports one live sport.
- * Single-sport leagues score raw fantasy points (no cross-sport normalization).
+ * A league playing the given sports, scoring from `startDate` to `endDate`.
+ * With more than one sport, weekly scores are normalized (z-score) so each
+ * sport counts about the same; a one-sport league scores raw fantasy points.
  */
-export function singleSportLeague(
+export function leagueSettings(
   name: string,
-  sport: Sport,
+  sports: Sport[],
   teamCount: number,
   startDate: string,
   endDate: string,
 ): LeagueSettings {
-  const sports = structuredClone(DEFAULT_SPORTS);
-  for (const s of Object.keys(sports) as Sport[]) sports[s].enabled = s === sport;
-  if (sport === 'NBA') {
-    // balldontlie only reports G/F/C, so the default uses those slots.
-    sports.NBA.roster = { starters: { G: 2, F: 2, C: 1, UTIL: 3 }, bench: 5, injured: 1 };
-  }
+  const all = structuredClone(DEFAULT_SPORTS);
+  for (const s of Object.keys(all) as Sport[]) all[s].enabled = sports.includes(s);
   return {
     version: 1,
     name,
     teamCount,
     seasonStart: startDate,
     seasonEnd: endDate,
-    // After the end, so the whole run is one half.
+    // After the end, so the whole run is one half for now.
     secondHalfStart: addDays(endDate, 1),
-    sports,
-    normalization: 'multiplier',
+    sports: all,
+    normalization: sports.length > 1 ? 'zscore' : 'multiplier',
     playoffTeams: 4,
     playoffWeeks: 2,
     waivers: 'rolling',
   };
+}
+
+/** The sports a league plays, in a stable order. */
+export function enabledSports(settings: Pick<LeagueSettings, 'sports'>): Sport[] {
+  return (Object.keys(settings.sports) as Sport[]).filter((s) => settings.sports[s].enabled);
 }

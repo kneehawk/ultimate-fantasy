@@ -20,12 +20,13 @@ export async function lineupLock(db: Conn, sport: Sport, now = new Date()) {
   return { today, locked, firstStart, effectiveDate: locked ? addDays(today, 1) : today };
 }
 
-/** A team's current roster (the lineup that applies from the next unlocked day on). */
-export async function currentRoster(db: Conn, teamId: string) {
+/** A team's current roster (the lineup that applies from the next unlocked day on), optionally for one sport. */
+export async function currentRoster(db: Conn, teamId: string, sport?: Sport) {
   return db
     .select({
       spotId: rosterSpots.id,
       playerId: players.id,
+      sport: rosterSpots.sport,
       fullName: players.fullName,
       proTeam: players.proTeam,
       positions: players.positions,
@@ -35,7 +36,7 @@ export async function currentRoster(db: Conn, teamId: string) {
     })
     .from(rosterSpots)
     .innerJoin(players, eq(players.id, rosterSpots.playerId))
-    .where(and(eq(rosterSpots.teamId, teamId), isNull(rosterSpots.toDate)))
+    .where(and(eq(rosterSpots.teamId, teamId), isNull(rosterSpots.toDate), sport ? eq(rosterSpots.sport, sport) : undefined))
     .orderBy(asc(rosterSpots.fromDate), asc(players.fullName));
 }
 
@@ -62,12 +63,11 @@ async function releaseSpot(tx: Tx, spot: { id: string; fromDate: string }, from:
   else await tx.update(rosterSpots).set({ toDate: from }).where(eq(rosterSpots.id, spot.id));
 }
 
-/** Sets the whole lineup. `slots` maps every rostered player id to a slot code or 'BN'. */
-export async function setLineup(db: Db, user: SessionUser, teamId: string, slots: Record<string, string>, now = new Date()) {
+/** Sets one sport's lineup. `slots` maps rostered player ids to a slot code or 'BN'; others stay put. */
+export async function setLineup(db: Db, user: SessionUser, teamId: string, sport: Sport, slots: Record<string, string>, now = new Date()) {
   const { league } = await ownedTeam(db, user, teamId);
-  const sport = 'NBA' as Sport;
   const cfg = league.settings.sports[sport].roster;
-  const roster = await currentRoster(db, teamId);
+  const roster = await currentRoster(db, teamId, sport);
   const allowed = new Map<string, number>(Object.entries(cfg.starters));
   const used = new Map<string, number>();
   for (const p of roster) {
@@ -100,11 +100,12 @@ export async function addDropPlayer(
   now = new Date(),
 ) {
   const { league } = await ownedTeam(db, user, teamId);
-  const sport = 'NBA' as Sport;
-  const draft = await db.query.drafts.findFirst({ where: eq(drafts.leagueId, league.id) });
-  assert(draft?.status === 'complete', 'Free agents open after the draft.');
   const add = await db.query.players.findFirst({ where: eq(players.id, input.addPlayerId) });
-  assert(add && add.sport === sport, 'Player not found.');
+  assert(add, 'Player not found.');
+  const sport = add.sport;
+  assert(league.settings.sports[sport]?.enabled, `This league doesn’t play ${sport}.`);
+  const draft = await db.query.drafts.findFirst({ where: and(eq(drafts.leagueId, league.id), eq(drafts.sport, sport)) });
+  assert(draft?.status === 'complete', `${sport} free agents open after the ${sport} draft.`);
   const cfg = league.settings.sports[sport].roster;
   const capacity = slotList(cfg.starters).length + cfg.bench;
   const { effectiveDate } = await lineupLock(db, sport, now);
@@ -118,15 +119,15 @@ export async function addDropPlayer(
       .from(rosterSpots)
       .where(and(eq(rosterSpots.leagueId, league.id), eq(rosterSpots.playerId, add.id), or(isNull(rosterSpots.toDate), gte(rosterSpots.toDate, addDays(from, 1)))));
     assert(taken.length === 0, `${add.fullName} is already on a team.`);
-    const roster = await currentRoster(tx, teamId);
+    const roster = await currentRoster(tx, teamId, sport);
     let size = roster.length;
     if (input.dropPlayerId) {
       const drop = roster.find((p) => p.playerId === input.dropPlayerId);
-      assert(drop, 'That player isn’t on your team.');
+      assert(drop, `Drop one of your ${sport} players to make room.`);
       await releaseSpot(tx, { id: drop.spotId, fromDate: drop.fromDate }, from);
       size--;
     }
-    assert(size < capacity, `Your roster is full (${capacity} players). Choose someone to drop.`);
+    assert(size < capacity, `Your ${sport} roster is full (${capacity} players). Choose someone to drop.`);
     await tx.insert(rosterSpots).values({ leagueId: league.id, teamId, playerId: add.id, sport, slot: 'BN', fromDate: from });
   });
   return { effectiveDate: from };
@@ -134,26 +135,13 @@ export async function addDropPlayer(
 
 export async function dropPlayer(db: Db, user: SessionUser, teamId: string, playerId: string, now = new Date()) {
   const { league } = await ownedTeam(db, user, teamId);
-  const { effectiveDate } = await lineupLock(db, 'NBA', now);
-  const from = maxDate(effectiveDate, league.settings.seasonStart);
   const roster = await currentRoster(db, teamId);
   const drop = roster.find((p) => p.playerId === playerId);
   assert(drop, 'That player isn’t on your team.');
+  const { effectiveDate } = await lineupLock(db, drop.sport, now);
+  const from = maxDate(effectiveDate, league.settings.seasonStart);
   await db.transaction((tx) => releaseSpot(tx, { id: drop.spotId, fromDate: drop.fromDate }, from));
   return { effectiveDate: from };
 }
 
-/** Starters (not BN/IR) each team had on each date in [start, end]. */
-export async function startersBetween(db: Conn, leagueId: string, start: string, end: string) {
-  return db
-    .select({ teamId: rosterSpots.teamId, playerId: rosterSpots.playerId, slot: rosterSpots.slot, fromDate: rosterSpots.fromDate, toDate: rosterSpots.toDate })
-    .from(rosterSpots)
-    .where(and(
-      eq(rosterSpots.leagueId, leagueId),
-      lt(rosterSpots.fromDate, addDays(end, 1)),
-      or(isNull(rosterSpots.toDate), gte(rosterSpots.toDate, addDays(start, 1))),
-      sql`${rosterSpots.slot} not in ('BN', 'IR')`,
-    ));
-}
-
-const maxDate = (a: string, b: string) => (a > b ? a : b);
+export const maxDate = (a: string, b: string) => (a > b ? a : b);

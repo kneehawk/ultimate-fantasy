@@ -66,3 +66,4 @@ tr.mine td { background: color-mix(in srgb, var(--accent) 8%, transparent); }
 .score { display: grid; grid-template-columns: 1fr auto 1fr; gap: 8px; align-items: center; }
 .score .pts { font-size: 28px; font-weight: 800; font-variant-numeric: tabular-nums; }
 .score .right { text-align: right; }
+.button.small { padding: 5px 10px; font-size: 13px; }

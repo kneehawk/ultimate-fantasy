@@ -62,3 +62,46 @@ describe('providerFromEnv', () => {
     expect(() => providerFromEnv({ STATS_PROVIDER: 'balldontlie' })).toThrow(/STATS_API_KEY/);
   });
 });
+
+// Hockey shapes copied from summary?event=401892840 (TB 2 @ MTL 1, 2026-12-02).
+const SK = ['blockedShots', 'hits', 'takeaways', 'plusMinus', 'timeOnIce', 'powerPlayTimeOnIce', 'shortHandedTimeOnIce',
+  'evenStrengthTimeOnIce', 'shifts', 'goals', 'ytdGoals', 'assists', 'shotsTotal', 'shotsMissed', 'shootoutGoals',
+  'faceoffsWon', 'faceoffsLost', 'faceoffPercent', 'giveaways', 'penalties', 'penaltyMinutes'];
+const GK = ['goalsAgainst', 'shotsAgainst', 'shootoutSaves', 'shootoutShotsAgainst', 'saves', 'savePct', 'evenStrengthSaves',
+  'powerPlaySaves', 'shortHandedSaves', 'timeOnIce', 'ytdGoals', 'penaltyMinutes'];
+const hockey: Record<string, unknown> = {
+  '/apis/site/v2/sports/hockey/nhl/scoreboard': {
+    events: [{ ...event('401892840', 'STATUS_FINAL', 'post'), shortName: 'TB @ MTL', competitions: [{ competitors: [
+      { winner: false, team: { abbreviation: 'MTL' } }, { winner: true, team: { abbreviation: 'TB' } },
+    ] }] }],
+  },
+  '/apis/site/v2/sports/hockey/nhl/summary': {
+    boxscore: { players: [
+      { team: { id: '20', abbreviation: 'TB' }, statistics: [
+        { name: 'forwards', keys: SK, athletes: [{ athlete: { id: '4588746', displayName: 'Nick Abruzzese', position: { abbreviation: 'C' } },
+          stats: ['1', '1', '0', '-1', '9:51', '2:16', '0:00', '7:35', '15', '1', '0', '1', '3', '0', '0', '0', '0', '0.0', '0', '0', '0'] }] },
+        { name: 'skaters', keys: SK, athletes: [] },
+        { name: 'goalies', keys: GK, athletes: [{ athlete: { id: '2976847', displayName: 'Andrei Vasilevskiy', position: { abbreviation: 'G' } },
+          stats: ['1', '22', '0', '0', '21', '.955', '17', '4', '0', '59:48', '0', '0'] }] },
+      ] },
+      { team: { id: '10', abbreviation: 'MTL' }, statistics: [
+        { name: 'goalies', keys: GK, athletes: [{ athlete: { id: '77', displayName: 'Home Goalie', position: { abbreviation: 'G' } },
+          stats: ['2', '30', '0', '0', '28', '.933', '20', '8', '0', '58:10', '0', '0'] }] },
+      ] },
+    ] },
+  },
+};
+
+describe('EspnProvider (NHL)', () => {
+  it('maps skaters and credits the winning goalie', async () => {
+    const p = new EspnProvider((async (url: string) => Response.json(hockey[new URL(url).pathname])) as unknown as typeof fetch, async () => {}, 0);
+    const stats = await p.gameStats('NHL', '2026-12-02');
+    const by = new Map(stats.map((s) => [s.player!.fullName, s]));
+    expect(by.get('Nick Abruzzese')).toMatchObject({
+      providerPlayerId: 'NHL:espn4588746', gameId: 'NHL:espn401892840',
+      stats: { minutes: 10, goals: 1, assists: 1, shotsOnGoal: 3, blocks: 1, plusMinus: -1 },
+    });
+    expect(by.get('Andrei Vasilevskiy')!.stats).toMatchObject({ saves: 21, goalsAgainst: 1, goalieWins: 1, shutouts: 0 });
+    expect(by.get('Home Goalie')!.stats).toMatchObject({ goalieWins: 0, shutouts: 0 });
+  });
+});

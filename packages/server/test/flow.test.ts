@@ -4,7 +4,7 @@ import { openDb, matchups, type Db } from '@uf/db';
 import { FixtureProvider } from '@uf/stats';
 import {
   addDropPlayer, createLeague, createSession, currentRoster, draftState, joinLeague, leagueTable, lineupLock, loadLeague,
-  makePick, rankPlayers, rankingSince, runSync, setLineup, signIn, signUp, startDraft, userForSession, weekFor, weekScores,
+  makePick, rankPlayers, rankingSince, runSync, runSyncAll, setLeagueSports, setLineup, signIn, signUp, startDraft, userForSession, weekFor, weekScores,
   type SessionUser,
 } from '../src/index';
 
@@ -39,6 +39,10 @@ describe('stats sync (fixture feed)', () => {
   it('backfills the season to date and marks finished days complete', async () => {
     const provider = new FixtureProvider(() => NOW);
     let r = await runSync(db, provider, { sport: 'NBA', now: NOW, budgetMs: 60_000 });
+    // NHL is in season too; WNBA is off until May, so it loads last summer for rankings.
+    const all = await runSyncAll(db, provider, { sports: ['NHL', 'WNBA'], now: NOW, budgetMs: 120_000 });
+    expect(all.remaining).toBe(0);
+    expect(all.results.find((x) => x.sport === 'WNBA')!.dates[0]!.date).toBe('2026-05-15');
     expect(r.players).toBe(128);
     expect(r.remaining).toBe(0);
     expect(r.dates.find((d) => d.date === '2026-12-02')?.complete).toBe(true);
@@ -62,7 +66,7 @@ describe('lineup lock', () => {
 
 describe('league, draft, rosters and scoring', () => {
   it('creates and joins a league', async () => {
-    const league = await createLeague(db, alice, { name: 'Hoops Friends', teamCount: 4, teamName: 'Alice Allstars' }, NOW);
+    const league = await createLeague(db, alice, { name: 'Hoops Friends', teamCount: 4, teamName: 'Alice Allstars', sports: ['NBA'] }, NOW);
     leagueId = league.id;
     expect(league.settings.sports.NBA.enabled).toBe(true);
     expect(league.settings.sports.NFL.enabled).toBe(false);
@@ -82,8 +86,8 @@ describe('league, draft, rosters and scoring', () => {
   });
 
   it('runs a live snake draft with manual and auto picks', async () => {
-    await expect(startDraft(db, bob, leagueId, { secondsPerPick: 60 }, NOW)).rejects.toThrow(/commissioner/);
-    const draft = await startDraft(db, alice, leagueId, { secondsPerPick: 60 }, NOW);
+    await expect(startDraft(db, bob, leagueId, { sport: 'NBA', secondsPerPick: 60 }, NOW)).rejects.toThrow(/commissioner/);
+    const draft = await startDraft(db, alice, leagueId, { sport: 'NBA', secondsPerPick: 60 }, NOW);
     expect(draft.rounds).toBe(13);
     await expect(joinLeague(db, await signUp(db, { email: 'c@x.io', password: '12345678', displayName: 'C' }), { inviteCode: (await loadLeague(db, leagueId, alice.id)).league.inviteCode, teamName: 'Late' })).rejects.toThrow(/already drafted/);
 
@@ -122,10 +126,10 @@ describe('league, draft, rosters and scoring', () => {
     // Bench a starter, start a bench player who fits UTIL.
     const starter = roster.find((p) => p.slot === 'UTIL')!;
     const bench = roster.find((p) => p.slot === 'BN')!;
-    await setLineup(db, alice, view.myTeam.id, { [starter.playerId]: 'BN', [bench.playerId]: 'UTIL' }, draftDone);
-    await expect(setLineup(db, bob, view.myTeam.id, {}, draftDone)).rejects.toThrow(/your own team/);
+    await setLineup(db, alice, view.myTeam.id, 'NBA', { [starter.playerId]: 'BN', [bench.playerId]: 'UTIL' }, draftDone);
+    await expect(setLineup(db, bob, view.myTeam.id, 'NBA', {}, draftDone)).rejects.toThrow(/your own team/);
     const centerless = roster.find((p) => !p.positions.includes('C'))!;
-    await expect(setLineup(db, alice, view.myTeam.id, { [centerless.playerId]: 'C' }, draftDone)).rejects.toThrow(/can’t play C/);
+    await expect(setLineup(db, alice, view.myTeam.id, 'NBA', { [centerless.playerId]: 'C' }, draftDone)).rejects.toThrow(/can’t play C/);
 
     // Free agents: full roster needs a drop.
     const ranked = await rankPlayers(db, { sport: 'NBA', rules: s.sports.NBA.scoring, since: rankingSince('NBA', NOW), leagueId });
@@ -139,14 +143,61 @@ describe('league, draft, rosters and scoring', () => {
     const later = new Date(draftDone.getTime() + 16 * 86_400_000);
     await runSync(db, new FixtureProvider(() => later), { sport: 'NBA', now: later, budgetMs: 60_000 });
     const week = weekFor(s, s.seasonStart)!;
-    const scores = await weekScores(db, leagueId, s, 'NBA', week);
-    for (const t of view.teams) expect(scores.byTeam[t.id]).toBeGreaterThan(0);
+    const scores = await weekScores(db, leagueId, s, view.teams.map((t) => t.id), week);
+    expect(scores.activeSports).toEqual(['NBA']);
+    for (const t of view.teams) expect(scores.score[t.id]).toBeGreaterThan(0);
     // Only starters count: 8 starters, never the bench player we swapped out.
     expect(Object.keys(scores.byPlayer[view.myTeam.id]!)).toHaveLength(8);
     expect(scores.byPlayer[view.myTeam.id]![starter.playerId]).toBeUndefined();
-    const table = await leagueTable(db, leagueId, s, 'NBA', view.teams.map((t) => t.id), later);
+    const table = await leagueTable(db, leagueId, s, view.teams.map((t) => t.id), later);
     const games = table.standings.reduce((n, r) => n + r.wins + r.losses + r.ties, 0);
     expect(games).toBeGreaterThanOrEqual(4);
   }, 60_000);
 
+});
+
+describe('multi-sport league', () => {
+  it('lets the commissioner choose sports until the first draft, then drafts and scores each sport', async () => {
+    const league = await createLeague(db, alice, { name: 'Everything League', teamCount: 2, teamName: 'Alice All-Sport', sports: ['NBA'] }, NOW);
+    await joinLeague(db, bob, { inviteCode: league.inviteCode, teamName: 'Bob Multi' });
+    await expect(setLeagueSports(db, bob, league.id, ['NHL'], NOW)).rejects.toThrow(/commissioner/);
+    await expect(setLeagueSports(db, alice, league.id, ['NFL'], NOW)).rejects.toThrow(/isn’t available/);
+    const s = await setLeagueSports(db, alice, league.id, ['NHL', 'NBA', 'WNBA'], NOW);
+    expect(s.normalization).toBe('zscore');
+    expect(s.seasonEnd).toBe('2027-09-14'); // runs to the end of next WNBA season
+
+    await expect(startDraft(db, alice, league.id, { sport: 'MLB', secondsPerPick: 30 }, NOW)).rejects.toThrow(/doesn’t play MLB/);
+    const nhl = await startDraft(db, alice, league.id, { sport: 'NHL', secondsPerPick: 30 }, NOW);
+    expect(nhl.rounds).toBe(16);
+    await expect(setLeagueSports(db, alice, league.id, ['NBA'], NOW)).rejects.toThrow(/locked/);
+    await draftState(db, nhl.id, at(60)); // everyone auto-picks
+    const wnba = await startDraft(db, alice, league.id, { sport: 'WNBA', secondsPerPick: 30 }, at(61));
+    expect((await draftState(db, wnba.id, at(120))).status).toBe('complete');
+
+    const view = await loadLeague(db, league.id, alice.id);
+    expect(view.seasonStarted).toBe(true);
+    expect(view.draftFor('NBA')).toBeNull();
+    const nhlRoster = await currentRoster(db, view.myTeam.id, 'NHL');
+    expect(nhlRoster).toHaveLength(16);
+    // Hockey lineups fill W with either wing and G with goalies.
+    const wings = nhlRoster.filter((p) => p.slot === 'W');
+    expect(wings.length).toBe(4);
+    expect(wings.every((p) => p.positions.some((x) => x === 'LW' || x === 'RW'))).toBe(true);
+    expect(nhlRoster.filter((p) => p.slot === 'G').every((p) => p.positions.includes('G'))).toBe(true);
+
+    // NBA free agents stay closed until the NBA draft.
+    const nbaPlayer = (await rankPlayers(db, { sport: 'NBA', rules: view.league.settings.sports.NBA.scoring, since: rankingSince('NBA', NOW), leagueId: league.id }))[0]!;
+    await expect(addDropPlayer(db, alice, view.myTeam.id, { addPlayerId: nbaPlayer.id }, at(130))).rejects.toThrow(/after the NBA draft/);
+
+    // A week later: NHL scores count, WNBA (off-season) doesn't, and z-scores make it 100 ± 15.
+    const later = new Date(NOW.getTime() + 9 * 86_400_000);
+    await runSyncAll(db, new FixtureProvider(() => later), { sports: ['NHL', 'WNBA'], now: later, budgetMs: 60_000 });
+    const week = weekFor(view.league.settings, '2026-12-08')!;
+    const r = await weekScores(db, league.id, view.league.settings, view.teams.map((t) => t.id), week);
+    expect(r.activeSports).toEqual(['NHL']);
+    const [a, b] = view.teams.map((t) => r.score[t.id]!);
+    expect(a! + b!).toBeCloseTo(200, 5);
+    expect(Math.abs(a! - 100)).toBeCloseTo(15, 5);
+    for (const t of view.teams) expect(r.sportTotals[t.id]!.NHL).toBeGreaterThan(0);
+  }, 60_000);
 });

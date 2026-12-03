@@ -2,29 +2,35 @@ import Link from 'next/link';
 import { headers } from 'next/headers';
 import { leagueTable, weekScores } from '@uf/server';
 import { ActionForm } from '@/components/ActionForm';
+import { DraftsCard } from '@/components/DraftsCard';
+import { SportPicker } from '@/components/SportPicker';
 import { SyncCard } from '@/components/SyncCard';
-import { startDraftAction } from '@/lib/actions';
+import { setSportsAction } from '@/lib/actions';
 import { getDb } from '@/lib/db';
 import { range, pts } from '@/lib/format';
 import { memberLeague } from '@/lib/league';
 
 export default async function LeaguePage({ params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
-  const { league, teams, myTeam, draft, isCommissioner, sport } = await memberLeague(id, `/leagues/${id}`);
+  const { league, teams, myTeam, drafts, sports, locked, seasonStarted, isCommissioner } = await memberLeague(id, `/leagues/${id}`);
   const name = new Map(teams.map((t) => [t.id, t.name]));
+  const live = drafts.find((d) => d.status === 'live');
 
-  if (!draft || draft.status !== 'complete') {
+  const draftsCard = <DraftsCard leagueId={id} sports={sports} drafts={drafts} isCommissioner={isCommissioner} />;
+
+  if (!seasonStarted) {
     const h = await headers();
     const origin = `${h.get('x-forwarded-proto') ?? 'http'}://${h.get('x-forwarded-host') ?? h.get('host')}`;
     const invite = `${origin}/join/${league.inviteCode}`;
     return (
       <>
-        {draft?.status === 'live' ? (
+        {live && (
           <div className="card clock you">
-            <strong>The draft is live.</strong>
-            <Link className="button" href={`/leagues/${id}/draft`}>Go to the draft room</Link>
+            <strong>The {live.sport} draft is live.</strong>
+            <Link className="button" href={`/leagues/${id}/draft?sport=${live.sport}`}>Go to the draft room</Link>
           </div>
-        ) : (
+        )}
+        {!locked && (
           <div className="card">
             <h2 style={{ marginTop: 0 }}>Invite your league</h2>
             <p className="muted" style={{ marginTop: 0 }}>Send friends this link, or have them enter the code on the home page.</p>
@@ -32,6 +38,15 @@ export default async function LeaguePage({ params }: { params: Promise<{ id: str
               <span className="code">{league.inviteCode}</span>
               <input readOnly value={invite} style={{ flex: 1, minWidth: 220 }} aria-label="Invite link" />
             </div>
+          </div>
+        )}
+        {isCommissioner && !locked && (
+          <div className="card">
+            <h2 style={{ marginTop: 0 }}>Sports in this league</h2>
+            <ActionForm action={setSportsAction} submit="Save sports" pending="Saving…" secondary>
+              <input type="hidden" name="leagueId" value={id} />
+              <SportPicker selected={sports} />
+            </ActionForm>
           </div>
         )}
         <h2>Teams ({teams.length} of {league.settings.teamCount})</h2>
@@ -45,26 +60,7 @@ export default async function LeaguePage({ params }: { params: Promise<{ id: str
             ))}
           </tbody></table>
         </div>
-        {!draft && (isCommissioner ? (
-          <div className="card">
-            <h2 style={{ marginTop: 0 }}>Start the draft</h2>
-            <p className="muted" style={{ marginTop: 0 }}>
-              Everyone who has joined drafts now, in a random snake order. Anyone who runs out of time is auto-picked
-              the best available player. Scoring starts the day after the draft ends.
-            </p>
-            <ActionForm action={startDraftAction} submit="Start draft now" pending="Starting…" className="row">
-              <input type="hidden" name="leagueId" value={id} />
-              <label>
-                Time per pick
-                <select name="secondsPerPick" defaultValue="90">
-                  {[30, 60, 90, 120, 180, 300, 600].map((s) => <option key={s} value={s}>{s < 120 ? `${s} seconds` : `${s / 60} minutes`}</option>)}
-                </select>
-              </label>
-            </ActionForm>
-          </div>
-        ) : (
-          <p className="muted">Waiting for the commissioner to start the draft.</p>
-        ))}
+        {draftsCard}
         <SyncCard leagueId={id} />
       </>
     );
@@ -72,23 +68,34 @@ export default async function LeaguePage({ params }: { params: Promise<{ id: str
 
   const db = await getDb();
   const s = league.settings;
-  const table = await leagueTable(db, id, s, sport, teams.map((t) => t.id));
+  const teamIds = teams.map((t) => t.id);
+  const table = await leagueTable(db, id, s, teamIds);
   const week = table.currentWeek;
-  const live = week ? await weekScores(db, id, s, sport, week) : null;
+  const now = week ? await weekScores(db, id, s, teamIds, week) : null;
   const games = week ? table.schedule.filter((m) => m.week === week.number) : [];
   const played = table.standings.some((r) => r.wins + r.losses + r.ties > 0);
+  const multi = s.normalization === 'zscore';
 
   return (
     <>
+      {live && (
+        <div className="card clock you">
+          <strong>The {live.sport} draft is live.</strong>
+          <Link className="button" href={`/leagues/${id}/draft?sport=${live.sport}`}>Go to the draft room</Link>
+        </div>
+      )}
       {week && (
         <>
-          <h2>Week {week.number} <span className="muted small">{range(week.start, week.end)}</span></h2>
+          <h2>
+            Week {week.number} <span className="muted small">{range(week.start, week.end)}</span>
+            {now && now.activeSports.length > 0 && <span className="muted small"> · counting {now.activeSports.join(', ')}</span>}
+          </h2>
           <div className="grid2">
             {games.map((m) => (
               <Link key={m.home} href={`/leagues/${id}/matchup?week=${week.number}&team=${m.home}`} className="card score" style={{ textDecoration: 'none', margin: 0 }}>
-                <div><div>{name.get(m.away)}</div><div className="pts">{pts(live?.byTeam[m.away])}</div></div>
+                <div><div>{name.get(m.away)}</div><div className="pts">{pts(now?.score[m.away])}</div></div>
                 <div className="muted">at</div>
-                <div className="right"><div>{name.get(m.home)}</div><div className="pts">{pts(live?.byTeam[m.home])}</div></div>
+                <div className="right"><div>{name.get(m.home)}</div><div className="pts">{pts(now?.score[m.home])}</div></div>
               </Link>
             ))}
           </div>
@@ -110,8 +117,14 @@ export default async function LeaguePage({ params }: { params: Promise<{ id: str
             ))}
           </tbody>
         </table>
-        {!played && <p className="muted small">Standings fill in when week 1 ends. Weeks run Monday to Sunday; points are your starters’ fantasy points.</p>}
+        {!played && <p className="muted small">Standings fill in when week 1 ends. Weeks run Monday to Sunday.</p>}
+        <p className="muted small">
+          {multi
+            ? 'Weekly score: each sport’s fantasy points are compared across the league that week, so every sport counts equally. 100 is average; about 115 is a strong week. Sports with no games that week sit out.'
+            : 'Weekly score: your starters’ fantasy points.'}
+        </p>
       </div>
+      {draftsCard}
       <SyncCard leagueId={id} />
     </>
   );

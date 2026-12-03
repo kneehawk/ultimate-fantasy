@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { addDays, autoLineup, canFillSlot, dateRange, easternDate, singleSportLeague } from '../src/index';
+import { addDays, autoLineup, canFillSlot, dateRange, easternDate, enabledSports, leagueSettings } from '../src/index';
 
 describe('canFillSlot', () => {
   it('maps coarse NBA positions to slots', () => {
@@ -9,6 +9,13 @@ describe('canFillSlot', () => {
     expect(canFillSlot('NBA', 'C', ['F'])).toBe(false);
     expect(canFillSlot('NBA', 'UTIL', [])).toBe(true);
     expect(canFillSlot('NBA', 'BN', [])).toBe(true);
+    expect(canFillSlot('WNBA', 'G', ['G'])).toBe(true);
+  });
+  it('lets either hockey wing play W', () => {
+    expect(canFillSlot('NHL', 'W', ['LW'])).toBe(true);
+    expect(canFillSlot('NHL', 'W', ['RW'])).toBe(true);
+    expect(canFillSlot('NHL', 'W', ['C'])).toBe(false);
+    expect(canFillSlot('NHL', 'G', ['G'])).toBe(true);
   });
 });
 
@@ -31,9 +38,9 @@ describe('dates', () => {
   });
 });
 
-describe('singleSportLeague', () => {
+describe('leagueSettings', () => {
   it('enables one sport and scores raw points', () => {
-    const s = singleSportLeague('L', 'NBA', 8, '2026-12-04', '2027-04-11');
+    const s = leagueSettings('L', ['NBA'], 8, '2026-12-04', '2027-04-11');
     expect(Object.entries(s.sports).filter(([, v]) => v.enabled).map(([k]) => k)).toEqual(['NBA']);
     expect(s.normalization).toBe('multiplier');
     expect(s.sports.NBA.roster.starters).toEqual({ G: 2, F: 2, C: 1, UTIL: 3 });

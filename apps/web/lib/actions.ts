@@ -2,9 +2,10 @@
 import { revalidatePath } from 'next/cache';
 import { redirect } from 'next/navigation';
 import {
-  addDropPlayer, createLeague, dropPlayer, joinLeague, loadLeague, makePick, runSync, setLineup, signIn, signUp,
-  startDraft, UserError,
+  addDropPlayer, createLeague, dropPlayer, joinLeague, loadLeague, makePick, runSyncAll, setLeagueSports, setLineup, signIn,
+  signUp, startDraft, UserError,
 } from '@uf/server';
+import type { Sport } from '@uf/core';
 import { syncState } from '@uf/db';
 import { eq } from 'drizzle-orm';
 import { getDb, getProvider } from './db';
@@ -53,6 +54,7 @@ export async function createLeagueAction(_: FormState, f: FormData): Promise<For
   const res = await attempt(async () => {
     const league = await createLeague(await getDb(), user, {
       name: str(f, 'name'), teamName: str(f, 'teamName'), teamCount: Number(str(f, 'teamCount')),
+      sports: f.getAll('sports').map(String),
     });
     id = league.id;
   });
@@ -71,14 +73,26 @@ export async function joinLeagueAction(_: FormState, f: FormData): Promise<FormS
   redirect(`/leagues/${id}`);
 }
 
-export async function startDraftAction(_: FormState, f: FormData): Promise<FormState> {
+export async function setSportsAction(_: FormState, f: FormData): Promise<FormState> {
   const user = await requireUser();
   const leagueId = str(f, 'leagueId');
   const res = await attempt(async () => {
-    await startDraft(await getDb(), user, leagueId, { secondsPerPick: Number(str(f, 'secondsPerPick')) });
+    await setLeagueSports(await getDb(), user, leagueId, f.getAll('sports').map(String));
+    return { ok: 'Sports saved.' };
+  });
+  revalidatePath(`/leagues/${leagueId}`, 'layout');
+  return res;
+}
+
+export async function startDraftAction(_: FormState, f: FormData): Promise<FormState> {
+  const user = await requireUser();
+  const leagueId = str(f, 'leagueId');
+  const sport = str(f, 'sport') as Sport;
+  const res = await attempt(async () => {
+    await startDraft(await getDb(), user, leagueId, { sport, secondsPerPick: Number(str(f, 'secondsPerPick')) });
   });
   if (res?.error) return res;
-  redirect(`/leagues/${leagueId}/draft`);
+  redirect(`/leagues/${leagueId}/draft?sport=${sport}`);
 }
 
 export async function pickAction(draftId: string, playerId: string): Promise<FormState> {
@@ -89,10 +103,10 @@ export async function pickAction(draftId: string, playerId: string): Promise<For
   });
 }
 
-export async function setLineupAction(teamId: string, leagueId: string, slots: Record<string, string>): Promise<FormState> {
+export async function setLineupAction(teamId: string, leagueId: string, sport: Sport, slots: Record<string, string>): Promise<FormState> {
   const user = await requireUser();
   const res = await attempt(async () => {
-    const { effectiveDate } = await setLineup(await getDb(), user, teamId, slots);
+    const { effectiveDate } = await setLineup(await getDb(), user, teamId, sport, slots);
     return { ok: `Lineup saved. It counts from ${effectiveDate}.` };
   });
   revalidatePath(`/leagues/${leagueId}/team/${teamId}`);
@@ -141,9 +155,10 @@ export async function syncNowAction(_: FormState, f: FormData): Promise<FormStat
     }
     await db.insert(syncState).values({ key, value: new Date().toISOString() })
       .onConflictDoUpdate({ target: syncState.key, set: { value: new Date().toISOString(), updatedAt: new Date() } });
-    const r = await runSync(db, getProvider(), { sport: view.sport, budgetMs: 40_000 });
-    const lines = r.dates.reduce((n, d) => n + d.statRows, 0);
-    return { ok: `Updated ${r.dates.length} day(s), ${lines} stat lines${r.remaining ? `. ${r.remaining} older days still to load; press again.` : '.'}` };
+    const r = await runSyncAll(db, getProvider(), { sports: view.sports, budgetMs: 40_000 });
+    const days = r.results.reduce((n, x) => n + x.dates.length, 0);
+    const lines = r.results.reduce((n, x) => n + x.dates.reduce((m, d) => m + d.statRows, 0), 0);
+    return { ok: `Updated ${days} day(s), ${lines} stat lines${r.remaining ? `. ${r.remaining} older days still to load; press again.` : '.'}` };
   });
   revalidatePath(`/leagues/${leagueId}`, 'layout');
   return res;

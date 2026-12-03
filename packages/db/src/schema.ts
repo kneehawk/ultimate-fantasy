@@ -1,9 +1,9 @@
 import {
   boolean, date, index, integer, jsonb, numeric, pgEnum, pgTable, primaryKey, text, timestamp, unique, uniqueIndex, uuid,
 } from 'drizzle-orm/pg-core';
-import type { LeagueSettings, StatLine } from '@uf/core';
+import type { LeagueSettings, Sport, StatLine } from '@uf/core';
 
-export const sportEnum = pgEnum('sport', ['NFL', 'NHL', 'NBA', 'MLB']);
+export const sportEnum = pgEnum('sport', ['NFL', 'NHL', 'NBA', 'MLB', 'WNBA']);
 export const draftStatusEnum = pgEnum('draft_status', ['scheduled', 'live', 'complete']);
 export const gameStatusEnum = pgEnum('game_status', ['scheduled', 'in_progress', 'final', 'postponed']);
 
@@ -153,6 +153,6 @@ export const weeklyScores = pgTable('weekly_scores', {
   leagueId: uuid('league_id').notNull().references(() => leagues.id),
   teamId: uuid('team_id').notNull().references(() => teams.id),
   week: integer('week').notNull(),
-  sportTotals: jsonb('sport_totals').$type<Partial<Record<'NFL' | 'NHL' | 'NBA' | 'MLB', number>>>().notNull(),
+  sportTotals: jsonb('sport_totals').$type<Partial<Record<Sport, number>>>().notNull(),
   score: numeric('score', { precision: 8, scale: 2 }).notNull(),
 }, (t) => [primaryKey({ columns: [t.leagueId, t.teamId, t.week] })]);

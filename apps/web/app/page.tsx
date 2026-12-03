@@ -1,6 +1,8 @@
 import Link from 'next/link';
 import { myLeagues } from '@uf/server';
 import { ActionForm } from '@/components/ActionForm';
+import { SportPicker } from '@/components/SportPicker';
+import { enabledSports } from '@uf/core';
 import { createLeagueAction, joinLeagueAction } from '@/lib/actions';
 import { getDb } from '@/lib/db';
 import { currentUser } from '@/lib/session';
@@ -12,8 +14,8 @@ export default async function Home() {
       <main style={{ maxWidth: 560 }}>
         <h1>One fantasy league. Every season.</h1>
         <p className="sub">
-          Draft, set lineups and play head-to-head with friends. Basketball is live now, with hockey, baseball and
-          football joining the same league next.
+          Draft, set lineups and play head-to-head with friends across sports. NBA, NHL and WNBA are live now in the
+          same league, with football and baseball coming next.
         </p>
         <div className="row" style={{ marginTop: 20 }}>
           <Link className="button" href="/signup">Create an account</Link>
@@ -36,7 +38,7 @@ export default async function Home() {
                 <tr key={l.id}>
                   <td><Link href={`/leagues/${l.id}`}><strong>{l.name}</strong></Link></td>
                   <td className="muted">{l.teamName}</td>
-                  <td className="num"><span className="chip">NBA</span></td>
+                  <td className="num">{enabledSports(l.settings).map((s) => <span key={s} className="chip" style={{ marginLeft: 4 }}>{s}</span>)}</td>
                 </tr>
               ))}
             </tbody>
@@ -55,7 +57,8 @@ export default async function Home() {
                 {Array.from({ length: 15 }, (_, i) => i + 2).map((n) => <option key={n} value={n}>{n}</option>)}
               </select>
             </label>
-            <p className="muted small" style={{ margin: 0 }}>Basketball (NBA), head-to-head by week, 8 starters and 5 bench.</p>
+            <SportPicker />
+            <p className="muted small" style={{ margin: 0 }}>Head-to-head by week. Each sport has its own draft. You can change sports until the first draft starts.</p>
           </ActionForm>
         </div>
         <div className="card">

@@ -1,7 +1,7 @@
 import { eq, inArray, notInArray, and, sql } from 'drizzle-orm';
 import { addDays, dateRange, easternDate, type Sport } from '@uf/core';
 import { games, playerGameStats, players, syncState, type Db } from '@uf/db';
-import { SEASON_WINDOWS, seasonYearFor, type ProviderPlayer, type StatsProvider } from '@uf/stats';
+import { latestSeason, type ProviderPlayer, type StatsProvider } from '@uf/stats';
 
 async function getState<T>(db: Db, key: string): Promise<T | undefined> {
   const row = await db.query.syncState.findFirst({ where: eq(syncState.key, key) });
@@ -118,7 +118,8 @@ export async function runSync(
 
   const finalKey = `${provider.name}:${sport}:completeDates`;
   const complete = new Set(await getState<string[]>(db, finalKey) ?? []);
-  const [seasonStart, seasonEnd] = SEASON_WINDOWS[sport](seasonYearFor(sport, today));
+  // The current season, or the last one in the off-season (for rankings).
+  const [seasonStart, seasonEnd] = latestSeason(sport, today);
   const last = today < seasonEnd ? today : seasonEnd;
   const all = seasonStart <= last ? dateRange(seasonStart, last) : [];
   const pending = all.filter((d) => !complete.has(d));
@@ -136,4 +137,18 @@ export async function runSync(
     }
   }
   return { provider: provider.name, players: playerCount, dates: done, remaining: queue.length - done.length };
+}
+
+/** Syncs several sports one after another, sharing one time budget. */
+export async function runSyncAll(db: Db, provider: StatsProvider, opts: { sports: Sport[]; now?: Date; budgetMs?: number }) {
+  const started = Date.now();
+  const budget = opts.budgetMs ?? 45_000;
+  const results: (SyncResult & { sport: Sport })[] = [];
+  for (const sport of opts.sports) {
+    const left = budget - (Date.now() - started);
+    if (left <= 2_000) break;
+    results.push({ sport, ...(await runSync(db, provider, { sport, now: opts.now, budgetMs: left })) });
+  }
+  const skipped = opts.sports.length - results.length;
+  return { results, remaining: results.reduce((n, r) => n + r.remaining, 0) + skipped };
 }

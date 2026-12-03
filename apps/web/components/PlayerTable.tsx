@@ -8,8 +8,8 @@ interface P {
   avgPoints: number; gamesPlayed: number; teamId: string | null;
 }
 
-export function PlayerTable({ leagueId, myTeamId, canAdd, rosterFull, myRoster, teamNames, players }: {
-  leagueId: string; myTeamId: string; canAdd: boolean; rosterFull: boolean;
+export function PlayerTable({ leagueId, myTeamId, canAdd, rosterFull, myRoster, teamNames, players, positions }: {
+  leagueId: string; myTeamId: string; canAdd: boolean; rosterFull: boolean; positions: string[];
   myRoster: { id: string; fullName: string }[]; teamNames: Record<string, string>; players: P[];
 }) {
   const router = useRouter();
@@ -40,7 +40,7 @@ export function PlayerTable({ leagueId, myTeamId, canAdd, rosterFull, myRoster, 
         <div className="row">
           <input placeholder="Search players or team (e.g. BOS)" value={query} onChange={(e) => setQuery(e.target.value)} style={{ flex: 1 }} aria-label="Search players" />
           <select value={position} onChange={(e) => setPosition(e.target.value)} aria-label="Position">
-            {['All', 'G', 'F', 'C'].map((p) => <option key={p}>{p}</option>)}
+            {positions.map((p) => <option key={p}>{p}</option>)}
           </select>
           <select value={show} onChange={(e) => setShow(e.target.value as 'free' | 'all')} aria-label="Show">
             <option value="free">Free agents</option>
@@ -84,7 +84,7 @@ export function PlayerTable({ leagueId, myTeamId, canAdd, rosterFull, myRoster, 
             ))}
           </tbody>
         </table>
-        {list.length === 0 && <p className="muted">No players match. If the list is empty, load stats from the League tab.</p>}
+        {list.length === 0 && <p className="muted">No players match. If the list is empty, press Load stats on the League tab.</p>}
       </div>
     </>
   );

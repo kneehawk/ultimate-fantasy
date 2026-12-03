@@ -31,7 +31,7 @@ export function LineupEditor({ leagueId, teamId, editable, sport, starters, play
 
   const save = () => start(async () => {
     const changed = Object.fromEntries(players.filter((p) => slots[p.id] !== p.slot).map((p) => [p.id, slots[p.id]!]));
-    const r = await setLineupAction(teamId, leagueId, changed);
+    const r = await setLineupAction(teamId, leagueId, sport, changed);
     setMsg(r);
     if (!r?.error) router.refresh();
   });

@@ -1,5 +1,7 @@
 import { NextResponse } from 'next/server';
-import { runSync } from '@uf/server';
+import { enabledSports, LIVE_SPORTS } from '@uf/core';
+import { leagues } from '@uf/db';
+import { runSyncAll } from '@uf/server';
 import { getDb, getProvider } from '@/lib/db';
 
 export const maxDuration = 60;
@@ -14,6 +16,10 @@ export async function GET(req: Request) {
   if (!secret || req.headers.get('authorization') !== `Bearer ${secret}`) {
     return NextResponse.json({ error: 'unauthorized' }, { status: 401 });
   }
-  const result = await runSync(await getDb(), getProvider(), { sport: 'NBA', budgetMs: 50_000 });
+  const db = await getDb();
+  // Only sync sports some league plays, to keep requests to the feed down.
+  const used = new Set((await db.select({ settings: leagues.settings }).from(leagues)).flatMap((l) => enabledSports(l.settings)));
+  const sports = LIVE_SPORTS.filter((s) => used.has(s));
+  const result = await runSyncAll(db, getProvider(), { sports, budgetMs: 50_000 });
   return NextResponse.json(result);
 }

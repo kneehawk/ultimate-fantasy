@@ -1,14 +1,13 @@
 import { randomInt } from 'node:crypto';
-import { asc, eq } from 'drizzle-orm';
+import { and, asc, eq } from 'drizzle-orm';
 import {
-  addDays, autoLineup, canFillSlot, draftRounds, easternDate, roundRobinSchedule, seasonWeeks, slotList, snakeOrder,
-  type LeagueSettings, type Sport,
+  addDays, autoLineup, canFillSlot, draftRounds, easternDate, enabledSports, roundRobinSchedule, seasonWeeks, slotList,
+  snakeOrder, type LeagueSettings, type Sport,
 } from '@uf/core';
 import { draftPicks, drafts, leagues, matchups, players, rosterSpots, teams, type Db } from '@uf/db';
-import { SEASON_WINDOWS, seasonYearFor } from '@uf/stats';
+import { latestSeason, upcomingSeason } from '@uf/stats';
 import { UserError, assert } from './errors';
 import type { SessionUser } from './auth';
-import { LIVE_SPORT } from './leagues';
 import { rankPlayers, type RankedPlayer } from './players';
 
 type Tx = Parameters<Parameters<Db['transaction']>[0]>[0];
@@ -22,13 +21,22 @@ function shuffle<T>(xs: T[]): T[] {
   return a;
 }
 
-/** Season-to-date window used for rankings, e.g. 2026-10-20 for the 2026-27 NBA season. */
+/**
+ * Start of the season that rankings use: the current one, or the last one in
+ * the off-season (so a WNBA draft in December ranks by last summer's stats).
+ */
 export function rankingSince(sport: Sport, now = new Date()) {
-  return SEASON_WINDOWS[sport](seasonYearFor(sport, easternDate(now)))[0];
+  return latestSeason(sport, easternDate(now))[0];
 }
 
-/** Commissioner starts the draft now with whoever has joined, in a random order. */
-export async function startDraft(db: Db, user: SessionUser, leagueId: string, opts: { secondsPerPick: number }, now = new Date()) {
+/** Commissioner starts one sport's draft now with everyone who has joined, in a random order. */
+export async function startDraft(
+  db: Db,
+  user: SessionUser,
+  leagueId: string,
+  opts: { sport: Sport; secondsPerPick: number },
+  now = new Date(),
+) {
   const league = await db.query.leagues.findFirst({ where: eq(leagues.id, leagueId) });
   assert(league, 'League not found.');
   assert(league.commissionerId === user.id, 'Only the commissioner can start the draft.');
@@ -36,12 +44,13 @@ export async function startDraft(db: Db, user: SessionUser, leagueId: string, op
   assert(leagueTeams.length >= 2, 'You need at least 2 teams to draft. Share the invite link first.');
   const seconds = Math.trunc(opts.secondsPerPick);
   assert(seconds >= 10 && seconds <= 3600, 'Pick time must be between 10 seconds and an hour.');
-  const sport = LIVE_SPORT;
+  const sport = opts.sport;
+  assert(enabledSports(league.settings).includes(sport), `This league doesn’t play ${sport}.`);
   const settings: LeagueSettings = { ...league.settings, teamCount: leagueTeams.length };
 
   return db.transaction(async (tx) => {
-    const existing = await tx.query.drafts.findFirst({ where: eq(drafts.leagueId, leagueId) });
-    assert(!existing, 'The draft has already started.');
+    const existing = await tx.query.drafts.findFirst({ where: and(eq(drafts.leagueId, leagueId), eq(drafts.sport, sport)) });
+    assert(!existing, `The ${sport} draft has already started.`);
     await tx.update(leagues).set({ settings }).where(eq(leagues.id, leagueId));
     const [draft] = await tx
       .insert(drafts)
@@ -125,28 +134,37 @@ async function recordPick(tx: Tx, state: Awaited<ReturnType<typeof lockDraft>>, 
   await tx.update(drafts).set({ status: draft.status, pickDeadline: draft.pickDeadline }).where(eq(drafts.id, draft.id));
 }
 
-/** Sets starting lineups, moves the season start to tomorrow, and builds the schedule. */
+/**
+ * Sets the drafted rosters' starting lineups from tomorrow. The first draft to
+ * finish also starts the fantasy season tomorrow and builds the schedule;
+ * later sports' drafts join the season already under way.
+ */
 async function completeDraft(tx: Tx, state: Awaited<ReturnType<typeof lockDraft>>, at: Date) {
   const { draft, league, picks } = state;
   const sport = draft.sport;
-  const seasonStart = addDays(easternDate(at), 1);
-  const settings: LeagueSettings = { ...league.settings, seasonStart };
-  if (settings.seasonEnd < seasonStart) settings.seasonEnd = seasonStart;
-  await tx.update(leagues).set({ settings }).where(eq(leagues.id, league.id));
-  league.settings = settings;
+  const tomorrow = addDays(easternDate(at), 1);
+  const scheduled = await tx.query.matchups.findFirst({ where: eq(matchups.leagueId, league.id) });
+  let settings = league.settings;
+  if (!scheduled) {
+    const end = enabledSports(settings).map((s) => upcomingSeason(s, easternDate(at))[1]).sort().at(-1)!;
+    settings = { ...settings, seasonStart: tomorrow, seasonEnd: end < tomorrow ? tomorrow : end };
+    await tx.update(leagues).set({ settings }).where(eq(leagues.id, league.id));
+    league.settings = settings;
+  }
 
-  const ps = await tx.select({ id: players.id, positions: players.positions }).from(players);
+  const ps = await tx.select({ id: players.id, positions: players.positions }).from(players).where(eq(players.sport, sport));
   const pos = new Map(ps.map((p) => [p.id, p.positions]));
   for (const teamId of draft.order) {
     const mine = picks.filter((p) => p.teamId === teamId).map((p) => ({ id: p.playerId, positions: pos.get(p.playerId) ?? [] }));
     const lineup = autoLineup(sport, settings.sports[sport].roster.starters, mine);
     if (mine.length) {
       await tx.insert(rosterSpots).values(
-        mine.map((p) => ({ leagueId: league.id, teamId, playerId: p.id, sport, slot: lineup.get(p.id) ?? 'BN', fromDate: seasonStart })),
+        mine.map((p) => ({ leagueId: league.id, teamId, playerId: p.id, sport, slot: lineup.get(p.id) ?? 'BN', fromDate: tomorrow })),
       );
     }
   }
 
+  if (scheduled) return;
   const weeks = seasonWeeks(settings);
   const schedule = roundRobinSchedule(draft.order, weeks.length);
   if (schedule.length) {
