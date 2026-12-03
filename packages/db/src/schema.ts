@@ -1,16 +1,26 @@
 import {
-  boolean, date, integer, jsonb, numeric, pgEnum, pgTable, primaryKey, text, timestamp, uuid,
+  boolean, date, index, integer, jsonb, numeric, pgEnum, pgTable, primaryKey, text, timestamp, unique, uniqueIndex, uuid,
 } from 'drizzle-orm/pg-core';
 import type { LeagueSettings, StatLine } from '@uf/core';
 
 export const sportEnum = pgEnum('sport', ['NFL', 'NHL', 'NBA', 'MLB']);
 export const draftStatusEnum = pgEnum('draft_status', ['scheduled', 'live', 'complete']);
+export const gameStatusEnum = pgEnum('game_status', ['scheduled', 'in_progress', 'final', 'postponed']);
 
 export const users = pgTable('users', {
   id: uuid('id').primaryKey().defaultRandom(),
   email: text('email').notNull().unique(),
   displayName: text('display_name').notNull(),
+  /** scrypt hash, "salt:hash" in hex. */
+  passwordHash: text('password_hash').notNull(),
   createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+});
+
+/** Sign-in sessions. Only a SHA-256 of the cookie token is stored. */
+export const sessions = pgTable('sessions', {
+  tokenHash: text('token_hash').primaryKey(),
+  userId: uuid('user_id').notNull().references(() => users.id, { onDelete: 'cascade' }),
+  expiresAt: timestamp('expires_at', { withTimezone: true }).notNull(),
 });
 
 export const leagues = pgTable('leagues', {
@@ -39,9 +49,9 @@ export const teams = pgTable('teams', {
   ownerId: uuid('owner_id').notNull().references(() => users.id),
   name: text('name').notNull(),
   waiverPriority: integer('waiver_priority').notNull(),
-});
+}, (t) => [unique('teams_league_owner').on(t.leagueId, t.ownerId)]);
 
-/** Players across all four sports; providerId is the stats feed's stable id. */
+/** Players across all four sports; providerId is "<SPORT>:<feed id>". */
 export const players = pgTable('players', {
   id: uuid('id').primaryKey().defaultRandom(),
   sport: sportEnum('sport').notNull(),
@@ -50,16 +60,28 @@ export const players = pgTable('players', {
   proTeam: text('pro_team'),
   positions: text('positions').array().notNull(),
   injuryStatus: text('injury_status'),
+  active: boolean('active').notNull().default(true),
 });
 
-/** Which team holds which player. slot is a starting slot code, 'BN' or 'IR'. */
+/**
+ * Roster history. A row says a team held a player in a slot ('BN', 'IR' or a
+ * starting slot code) from fromDate up to, not including, toDate. The current
+ * roster is the rows with no toDate. Scoring for a day uses the rows covering
+ * that day, so lineup changes never rewrite past results.
+ */
 export const rosterSpots = pgTable('roster_spots', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  leagueId: uuid('league_id').notNull().references(() => leagues.id),
   teamId: uuid('team_id').notNull().references(() => teams.id),
   playerId: uuid('player_id').notNull().references(() => players.id),
   sport: sportEnum('sport').notNull(),
   slot: text('slot').notNull(),
-  acquiredAt: timestamp('acquired_at', { withTimezone: true }).notNull().defaultNow(),
-}, (t) => [primaryKey({ columns: [t.teamId, t.playerId] })]);
+  fromDate: date('from_date').notNull(),
+  toDate: date('to_date'),
+}, (t) => [
+  index('roster_spots_team').on(t.teamId),
+  index('roster_spots_league_player').on(t.leagueId, t.playerId),
+]);
 
 /** One snake draft per sport per league, held just before that sport's season. */
 export const drafts = pgTable('drafts', {
@@ -70,17 +92,33 @@ export const drafts = pgTable('drafts', {
   startsAt: timestamp('starts_at', { withTimezone: true }).notNull(),
   /** Team ids in round-1 order. */
   order: uuid('order').array().notNull(),
+  rounds: integer('rounds').notNull(),
   secondsPerPick: integer('seconds_per_pick').notNull().default(90),
-});
+  /** When the team on the clock gets auto-picked. Null unless live. */
+  pickDeadline: timestamp('pick_deadline', { withTimezone: true }),
+}, (t) => [unique('drafts_league_sport').on(t.leagueId, t.sport)]);
 
 export const draftPicks = pgTable('draft_picks', {
   draftId: uuid('draft_id').notNull().references(() => drafts.id),
   overall: integer('overall').notNull(),
   teamId: uuid('team_id').notNull().references(() => teams.id),
-  playerId: uuid('player_id').references(() => players.id),
+  playerId: uuid('player_id').notNull().references(() => players.id),
   autoPicked: boolean('auto_picked').notNull().default(false),
-  pickedAt: timestamp('picked_at', { withTimezone: true }),
-}, (t) => [primaryKey({ columns: [t.draftId, t.overall] })]);
+  pickedAt: timestamp('picked_at', { withTimezone: true }).notNull().defaultNow(),
+}, (t) => [
+  primaryKey({ columns: [t.draftId, t.overall] }),
+  uniqueIndex('draft_picks_player').on(t.draftId, t.playerId),
+]);
+
+/** Pro games, used for the daily lineup lock and for knowing when a day is final. */
+export const games = pgTable('games', {
+  providerId: text('provider_id').primaryKey(),
+  sport: sportEnum('sport').notNull(),
+  gameDate: date('game_date').notNull(),
+  startsAt: timestamp('starts_at', { withTimezone: true }),
+  status: gameStatusEnum('status').notNull(),
+  label: text('label').notNull(),
+}, (t) => [index('games_sport_date').on(t.sport, t.gameDate)]);
 
 /** One row per player per game, as ingested from the stats provider. */
 export const playerGameStats = pgTable('player_game_stats', {
@@ -88,7 +126,17 @@ export const playerGameStats = pgTable('player_game_stats', {
   gameId: text('game_id').notNull(),
   gameDate: date('game_date').notNull(),
   stats: jsonb('stats').$type<StatLine>().notNull(),
-}, (t) => [primaryKey({ columns: [t.playerId, t.gameId] })]);
+}, (t) => [
+  primaryKey({ columns: [t.playerId, t.gameId] }),
+  index('player_game_stats_date').on(t.gameDate),
+]);
+
+/** Small key/value store for sync bookkeeping, e.g. which days are fully ingested. */
+export const syncState = pgTable('sync_state', {
+  key: text('key').primaryKey(),
+  value: jsonb('value').notNull(),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+});
 
 export const matchups = pgTable('matchups', {
   id: uuid('id').primaryKey().defaultRandom(),
@@ -98,7 +146,7 @@ export const matchups = pgTable('matchups', {
   homeTeamId: uuid('home_team_id').notNull().references(() => teams.id),
   awayTeamId: uuid('away_team_id').notNull().references(() => teams.id),
   isPlayoff: boolean('is_playoff').notNull().default(false),
-});
+}, (t) => [index('matchups_league_week').on(t.leagueId, t.week)]);
 
 /** Final weekly score per team, with the per-sport raw totals behind it. */
 export const weeklyScores = pgTable('weekly_scores', {

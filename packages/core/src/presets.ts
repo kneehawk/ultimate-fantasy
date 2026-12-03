@@ -1,4 +1,5 @@
 import type { LeagueSettings, Sport, SportSettings } from './types';
+import { addDays } from './dates';
 
 export const DEFAULT_SPORTS: Record<Sport, SportSettings> = {
   NFL: {
@@ -58,6 +59,40 @@ export function standardLeague(name: string, year: number, teamCount = 10): Leag
     secondHalfStart: `${year + 1}-04-19`,
     sports: structuredClone(DEFAULT_SPORTS),
     normalization: 'zscore',
+    playoffTeams: 4,
+    playoffWeeks: 2,
+    waivers: 'rolling',
+  };
+}
+
+/**
+ * A one-sport league that starts scoring on `startDate` and runs to that
+ * sport's last regular-season day. Used while the app supports one live sport.
+ * Single-sport leagues score raw fantasy points (no cross-sport normalization).
+ */
+export function singleSportLeague(
+  name: string,
+  sport: Sport,
+  teamCount: number,
+  startDate: string,
+  endDate: string,
+): LeagueSettings {
+  const sports = structuredClone(DEFAULT_SPORTS);
+  for (const s of Object.keys(sports) as Sport[]) sports[s].enabled = s === sport;
+  if (sport === 'NBA') {
+    // balldontlie only reports G/F/C, so the default uses those slots.
+    sports.NBA.roster = { starters: { G: 2, F: 2, C: 1, UTIL: 3 }, bench: 5, injured: 1 };
+  }
+  return {
+    version: 1,
+    name,
+    teamCount,
+    seasonStart: startDate,
+    seasonEnd: endDate,
+    // After the end, so the whole run is one half.
+    secondHalfStart: addDays(endDate, 1),
+    sports,
+    normalization: 'multiplier',
     playoffTeams: 4,
     playoffWeeks: 2,
     waivers: 'rolling',

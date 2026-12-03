@@ -10,3 +10,4 @@ dist
 
 # Google Play upload key: never commit
 google-service-account*.json
+.data/
