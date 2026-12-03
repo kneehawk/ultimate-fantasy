@@ -19,4 +19,4 @@ jobs:
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       - run: pnpm -r typecheck
-      - run: pnpm --filter @uf/core test
+      - run: pnpm --filter @uf/core --filter @uf/stats --filter @uf/server test

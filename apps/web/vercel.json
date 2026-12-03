@@ -1,0 +1,5 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "buildCommand": "cd ../.. && pnpm --filter @uf/db migrate && pnpm --filter @uf/web build",
+  "crons": [{ "path": "/api/cron/sync", "schedule": "0 10 * * *" }]
+}

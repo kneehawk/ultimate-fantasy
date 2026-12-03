@@ -12,7 +12,12 @@
     "@uf/core": "workspace:*",
     "next": "^16.4.6",
     "react": "^19.3.0",
-    "react-dom": "^19.3.0"
+    "react-dom": "^19.3.0",
+    "@uf/db": "workspace:*",
+    "@uf/server": "workspace:*",
+    "@uf/stats": "workspace:*",
+    "drizzle-orm": "^0.45.4",
+    "server-only": "^0.0.1"
   },
   "devDependencies": {
     "@types/node": "^22.0.0",

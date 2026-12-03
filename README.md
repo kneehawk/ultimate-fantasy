@@ -11,8 +11,9 @@ tiebreaker, and each sport has its own snake draft just before its season.
 | --- | --- |
 | `packages/core` | Pure TypeScript domain logic: settings and presets, season calendar, scoring and cross-sport normalization, schedules, standings, snake drafts. Fully unit-tested. |
 | `packages/db` | Postgres schema (Drizzle ORM) for users, leagues, teams, players, rosters, drafts, stats, matchups and weekly scores. |
-| `packages/stats` | Stats provider interface plus an offline fixture provider. Real feeds (e.g. balldontlie) plug in here. |
-| `apps/web` | Next.js web app. |
+| `packages/stats` | Stats provider interface with ESPN (free, default), balldontlie (paid) and offline fixture adapters. |
+| `packages/server` | App logic on top of the db: accounts, leagues, live draft, rosters and lineups, scoring, stats sync. Integration-tested against an in-memory Postgres (PGlite). |
+| `apps/web` | Next.js web app: sign-in, leagues, draft room, lineups, free agents, matchups, standings. |
 | `apps/mobile` | Expo (React Native) app for iOS and Android. |
 
 ## Getting started
@@ -21,10 +22,29 @@ Requires Node 22 and pnpm 10.
 
 ```sh
 pnpm install
-pnpm --filter @uf/core test     # domain tests
+pnpm test                       # all tests
 pnpm --filter @uf/web dev       # web app on http://localhost:3000
 pnpm --filter @uf/mobile start  # Expo dev server; open in Expo Go
 ```
+
+Locally you need nothing else: without `DATABASE_URL` the app stores data in
+an embedded Postgres (PGlite) under `apps/web/.data/`, and stats come from
+ESPN's free feed. For offline work, run with `STATS_PROVIDER=fixture` to get
+made-up players and stats.
+
+## What works today
+
+Basketball (NBA) is the first live sport. A league can sign up, create and
+join with an invite link, run a live snake draft (auto-picks when the clock
+runs out; the commissioner can pick for absent teams), set daily lineups
+(locked at the day's first tip-off), add and drop free agents, and play weekly
+head-to-head matchups scored from real box scores. Stats refresh daily via
+Vercel Cron and on demand.
+
+Not yet: other sports, waivers (free agents are first come, first served),
+playoffs, trades, and the mobile app (still the demo screen).
+
+To deploy, see [docs/deploy.md](docs/deploy.md).
 
 ## Secrets
 
