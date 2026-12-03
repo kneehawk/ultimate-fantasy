@@ -69,3 +69,24 @@ To build without uploading: `pnpm build:ios`, then `pnpm submit:ios`.
 Create an Expo access token and an App Store Connect API key, and store them
 as GitHub Actions secrets (`EXPO_TOKEN`, etc.). Never commit them: this repo
 is public.
+
+## Android (later)
+
+The app is already Android-ready: the package name is
+**com.kneehawk.ultimatefantasy** (`expo.android.package`, matching iOS), and
+EAS builds the Play Store bundle (.aab) and creates the upload key for you.
+
+When you're ready:
+
+1. Register a Google Play developer account (one-time fee) at
+   https://play.google.com/console. New personal accounts must run a closed test
+   with a group of testers for a while before they can publish to everyone;
+   internal testing is available right away.
+2. Create the app in Play Console with the same name.
+3. Build: `pnpm build:android` in `apps/mobile`.
+4. Upload that first build by hand in Play Console (Testing → Internal testing).
+   Google requires the very first upload of a new app to be manual.
+5. For later builds, create a Google Cloud service account with Play Console
+   access, download its JSON key to `apps/mobile/google-service-account.json`
+   (git-ignored, never commit it), then run `pnpm submit:android`. It uploads to
+   the internal testing track as a draft.
