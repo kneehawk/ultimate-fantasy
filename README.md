@@ -41,3 +41,7 @@ rules. Each week, every sport's totals are standardized across the league
 `100 + 15z`. Sports with no games that week drop out and the rest are
 rescaled, so a baseball-only week in summer still scores normally. Leagues can
 switch to plain multipliers instead.
+
+## iOS / TestFlight
+
+See [docs/testflight.md](docs/testflight.md).
