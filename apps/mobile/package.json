@@ -11,14 +11,20 @@
   },
   "devDependencies": {
     "@types/react": "~19.3.0",
-    "typescript": "^5.9.3"
+    "typescript": "^5.9.3",
+    "eas-cli": "^27.11.0"
   },
   "scripts": {
     "start": "expo start",
     "android": "expo start --android",
     "ios": "expo start --ios",
     "web": "expo start --web",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "eas:login": "eas login",
+    "eas:init": "eas init",
+    "build:ios": "eas build --platform ios --profile production",
+    "submit:ios": "eas submit --platform ios --latest",
+    "testflight": "eas build --platform ios --profile production --auto-submit"
   },
   "private": true
 }
